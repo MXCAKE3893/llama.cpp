@@ -9488,6 +9488,124 @@ void ggml_compute_forward_ssm_scan(
     }
 }
 
+// ggml_compute_forward_delta_net_step
+
+static void ggml_compute_forward_delta_net_step_f32(
+        const ggml_compute_params * params,
+        ggml_tensor * dst) {
+
+    const ggml_tensor * q = dst->src[0];
+    const ggml_tensor * k = dst->src[1];
+    const ggml_tensor * v = dst->src[2];
+    const ggml_tensor * g = dst->src[3];
+    const ggml_tensor * b = dst->src[4];
+    const ggml_tensor * s = dst->src[5]; // state [S_v, S_v, H_v, ns]
+
+    const int ith = params->ith;
+    const int nth = params->nth;
+
+    const int64_t Sk = q->ne[0];
+    const int64_t nt = q->ne[1];
+    const int64_t Hk = q->ne[2];
+    const int64_t ns = q->ne[3];
+
+    const int64_t Sv = v->ne[0];
+    const int64_t Hv = v->ne[2];
+
+    GGML_ASSERT(Sk == Sv);
+    GGML_ASSERT(Sv % 4 == 0);
+
+    const int n_head_ratio = Hv / Hk;
+
+    // Number of heads to process per thread
+    const int dh = (Hv + nth - 1) / nth;
+    const int ih0 = dh * ith;
+    const int ih1 = MIN(ih0 + dh, Hv);
+
+    for (int iseq = 0; iseq < ns; ++iseq) {
+        for (int itok = 0; itok < nt; ++itok) {
+            for (int ih = ih0; ih < ih1; ++ih) {
+                const int ih_k = ih / n_head_ratio;
+
+                const char * q_base = (const char *)q->data + iseq*q->nb[3] + itok*q->nb[2] + ih_k*q->nb[1];
+                const char * k_base = (const char *)k->data + iseq*k->nb[3] + itok*k->nb[2] + ih_k*k->nb[1];
+                const char * v_base = (const char *)v->data + iseq*v->nb[3] + itok*v->nb[2] + ih*v->nb[1];
+                const char * g_base = (const char *)g->data + iseq*g->nb[3] + itok*g->nb[2] + ih*g->nb[1];
+                const char * b_base = (const char *)b->data + iseq*b->nb[3] + itok*b->nb[2] + ih*b->nb[1];
+                
+                const char * s_base = (const char *)s->data + iseq*s->nb[3] + ih*s->nb[2];
+                
+                const size_t o_size = ggml_nelements(v);
+                
+                char * o_base     = (char *)dst->data + iseq*(Sv*nt*Hv)*sizeof(float) + ih*(Sv*nt)*sizeof(float) + itok*(Sv)*sizeof(float);
+                char * s_new_base = (char *)dst->data + o_size*sizeof(float) + iseq*(Sv*Sv*Hv)*sizeof(float) + ih*(Sv*Sv)*sizeof(float);
+
+                float beta = *(const float *)b_base;
+
+                float sk[256];
+                GGML_ASSERT(Sv <= 256);
+
+                for (int row = 0; row < Sv; ++row) {
+                    float sum = 0;
+                    for (int col = 0; col < Sv; ++col) {
+                        float exp_g = (g->ne[0] == 1) ? expf(*(const float *)g_base) : expf(*(const float *)(g_base + col*g->nb[0]));
+                        float s_val;
+                        if (itok == 0) {
+                            s_val = *(const float *)(s_base + col*s->nb[1] + row*s->nb[0]) * exp_g;
+                        } else {
+                            s_val = *(const float *)(s_new_base + col*(Sv*sizeof(float)) + row*sizeof(float)) * exp_g;
+                        }
+                        *(float *)(s_new_base + col*(Sv*sizeof(float)) + row*sizeof(float)) = s_val;
+                        
+                        float k_val = *(const float *)(k_base + col*k->nb[0]);
+                        sum += s_val * k_val;
+                    }
+                    sk[row] = sum;
+                }
+
+                float d[256];
+                for (int row = 0; row < Sv; ++row) {
+                    float v_val = *(const float *)(v_base + row*v->nb[0]);
+                    d[row] = (v_val - sk[row]) * beta;
+                }
+
+                for (int row = 0; row < Sv; ++row) {
+                    float d_val = d[row];
+                    for (int col = 0; col < Sv; ++col) {
+                        float k_val = *(const float *)(k_base + col*k->nb[0]);
+                        *(float *)(s_new_base + col*(Sv*sizeof(float)) + row*sizeof(float)) += d_val * k_val;
+                    }
+                }
+
+                for (int row = 0; row < Sv; ++row) {
+                    float sum = 0;
+                    for (int col = 0; col < Sv; ++col) {
+                        float s_val = *(const float *)(s_new_base + col*(Sv*sizeof(float)) + row*sizeof(float));
+                        float q_val = *(const float *)(q_base + col*q->nb[0]);
+                        sum += s_val * q_val;
+                    }
+                    *(float *)(o_base + row*sizeof(float)) = sum;
+                }
+            }
+        }
+    }
+}
+
+void ggml_compute_forward_delta_net_step(
+        const ggml_compute_params * params,
+        ggml_tensor * dst) {
+    switch (dst->src[0]->type) {
+        case GGML_TYPE_F32:
+            {
+                ggml_compute_forward_delta_net_step_f32(params, dst);
+            } break;
+        default:
+            {
+                GGML_ABORT("fatal error");
+            }
+    }
+}
+
 // ggml_compute_forward_win_part
 
 static void ggml_compute_forward_win_part_f32(

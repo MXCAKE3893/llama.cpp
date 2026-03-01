@@ -1023,6 +1023,7 @@ static const char * GGML_OP_NAME[GGML_OP_COUNT] = {
     "FLASH_ATTN_BACK",
     "SSM_CONV",
     "SSM_SCAN",
+    "DELTA_NET_STEP",
     "WIN_PART",
     "WIN_UNPART",
     "GET_REL_POS",
@@ -1048,7 +1049,7 @@ static const char * GGML_OP_NAME[GGML_OP_COUNT] = {
     "GLU",
 };
 
-static_assert(GGML_OP_COUNT == 95, "GGML_OP_COUNT != 95");
+static_assert(GGML_OP_COUNT == 96, "GGML_OP_COUNT != 96");
 
 static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
     "none",
@@ -1132,6 +1133,7 @@ static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
     "flash_attn_back(x)",
     "ssm_conv(x)",
     "ssm_scan(x)",
+    "delta_net_step(q, k, v, g, b, s)",
     "win_part(x)",
     "win_unpart(x)",
     "get_rel_pos(x)",
@@ -1157,7 +1159,7 @@ static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
     "glu(x)",
 };
 
-static_assert(GGML_OP_COUNT == 95, "GGML_OP_COUNT != 95");
+static_assert(GGML_OP_COUNT == 96, "GGML_OP_COUNT != 96");
 
 static_assert(GGML_OP_POOL_COUNT == 2, "GGML_OP_POOL_COUNT != 2");
 
@@ -5514,6 +5516,33 @@ struct ggml_tensor * ggml_ssm_scan(
     result->src[4] = B;
     result->src[5] = C;
     result->src[6] = ids;
+
+    return result;
+}
+
+// ggml_delta_net_step
+
+struct ggml_tensor * ggml_delta_net_step(
+        struct ggml_context * ctx,
+        struct ggml_tensor  * q,
+        struct ggml_tensor  * k,
+        struct ggml_tensor  * v,
+        struct ggml_tensor  * g,
+        struct ggml_tensor  * b,
+        struct ggml_tensor  * s) {
+
+    // result: concatenated [output o, new_state s]
+    size_t o_elems = ggml_nelements(v);
+    size_t s_elems = ggml_nelements(s);
+    struct ggml_tensor * result = ggml_new_tensor_1d(ctx, v->type, o_elems + s_elems);
+
+    result->op     = GGML_OP_DELTA_NET_STEP;
+    result->src[0] = q;
+    result->src[1] = k;
+    result->src[2] = v;
+    result->src[3] = g;
+    result->src[4] = b;
+    result->src[5] = s;
 
     return result;
 }

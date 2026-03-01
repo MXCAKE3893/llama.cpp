@@ -338,39 +338,30 @@ std::pair<ggml_tensor *, ggml_tensor *> llm_build_delta_net_base::build_delta_ne
     b = ggml_reshape_4d(ctx0, b, 1,        1, H_v, n_seqs);
 
     // [S_v, S_v, H_v, n_seqs]
-    g = ggml_exp(ctx0, g);
-    s = ggml_mul(ctx0, s, g);
+    ggml_tensor * step_out = ggml_delta_net_step(ctx0, q, k, v, g, b, s);
+    cb(step_out, "dnet_step_out", il);
 
-    ggml_tensor * s_t = ggml_cont(ctx0, ggml_transpose(ctx0, s));
+    size_t o_elems = ggml_nelements(v);
 
-    // [1, S_v, H_v, n_seqs]
-    ggml_tensor * sk;
-    sk = ggml_mul     (ctx0, s_t, k);
-    sk = ggml_sum_rows(ctx0, sk);
+    ggml_tensor * o = ggml_view_4d(ctx0, step_out,
+            S_v, 1, H_v, n_seqs,
+            ggml_row_size(v->type, S_v),
+            ggml_row_size(v->type, S_v * 1),
+            ggml_row_size(v->type, S_v * 1 * H_v),
+            0);
+    cb(o, "dnet_step_o_view", il);
 
-    // [S_v, 1, H_v, n_seqs]
-    ggml_tensor * d;
-    d = ggml_sub(ctx0, v, ggml_transpose(ctx0, sk));
-    d = ggml_mul(ctx0, d, b);
+    ggml_tensor * s_new = ggml_view_4d(ctx0, step_out,
+            S_v, S_v, H_v, n_seqs,
+            ggml_row_size(s->type, S_v),
+            ggml_row_size(s->type, S_v * S_v),
+            ggml_row_size(s->type, S_v * S_v * H_v),
+            o_elems * ggml_element_size(step_out));
+    cb(s_new, "dnet_step_s_new_view", il);
 
-    // [1, S_v, H_v, n_seqs]
-    ggml_tensor * d_t;
-    d_t = ggml_transpose(ctx0, d);
-
-    // [S_v, S_v, H_v, n_seqs]
-    ggml_tensor * kd;
-    k  = ggml_repeat(ctx0, k, s);
-    kd = ggml_mul   (ctx0, k, d_t);
-
-    s_t = ggml_add(ctx0, s_t, kd);
-
-    cb(s_t, "dnet_add_ar_state", il);
-
-    ggml_tensor * s_q = ggml_mul     (ctx0, s_t, q);
-    ggml_tensor * o   = ggml_sum_rows(ctx0, s_q);
-
-    o = ggml_permute  (ctx0, o, 2, 0, 1, 3); // [S_v, H_v, n_tokens, n_seqs]
-    s = ggml_transpose(ctx0, s_t);           // [S_v, S_v, H_v, n_seqs]
+    o = ggml_permute(ctx0, o, 0, 2, 1, 3); // [S_v, H_v, n_tokens, n_seqs]
+    s = s_new;
 
     return {o, s};
 }
+

@@ -2434,6 +2434,119 @@ kernel void kernel_rwkv_wkv7_f32(
     }
 }
 
+// Delta Net Step kernel
+// q: [Sv, 1, Hk, n_seqs]
+// k: [Sv, 1, Hk, n_seqs]
+// v: [Sv, 1, Hv, n_seqs]
+// g: [1,  1, Hv, n_seqs] or [Sv, 1, Hv, n_seqs]
+// b: [1,  1, Hv, n_seqs]
+// s: [Sv, Sv, Hv, n_seqs]
+// dst: [o | s_new]
+
+kernel void kernel_delta_net_step_f32(
+        constant ggml_metal_kargs_delta_net_step & args,
+        device const char * src_q,
+        device const char * src_k,
+        device const char * src_v,
+        device const char * src_g,
+        device const char * src_b,
+        device const char * src_s,
+        device       char * dst,
+        uint3   tgpig[[threadgroup_position_in_grid]],
+        ushort3 tpitg[[thread_position_in_threadgroup]],
+        ushort3   ntg[[threads_per_threadgroup]]) {
+
+    const int Sv     = args.Sv;
+    const int ih     = tgpig.x;
+    const int iseq   = tgpig.y;
+    const int tid    = tpitg.x;
+
+    if (tid >= Sv) return;
+
+    const int ih_k = ih / (args.Hv / args.Hk);
+
+    device const char * q_head = src_q + iseq*args.nb_q3 + ih_k*args.nb_q2;
+    device const char * k_head = src_k + iseq*args.nb_k3 + ih_k*args.nb_k2;
+    device const char * v_head = src_v + iseq*args.nb_v3 + ih*args.nb_v2;
+    device const char * g_head = src_g + iseq*args.nb_g3 + ih*args.nb_g2;
+    device const char * b_head = src_b + iseq*args.nb_b3 + ih*args.nb_b2;
+    device const char * s_head = src_s + iseq*args.nb_s3 + ih*args.nb_s2;
+
+    device float * o_base     = (device float *)(dst + (iseq * args.Hv * Sv + ih * Sv) * sizeof(float));
+    device float * s_new_base = (device float *)(dst + args.s_off + (iseq * args.Hv * Sv * Sv + ih * Sv * Sv) * sizeof(float));
+
+    threadgroup float _k[256];
+    threadgroup float _q[256];
+
+    _k[tid] = *((device const float *)(k_head + tid * args.nb_k0));
+    _q[tid] = *((device const float *)(q_head + tid * args.nb_q0));
+
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    float beta = *((device const float *)b_head);
+    float v_val = *((device const float *)(v_head + tid * args.nb_v0));
+
+    float sk_val = 0.0f;
+
+    for (int col = 0; col < Sv; col += 4) {
+        float4 exp_g;
+        if (args.g_ne0 == 1) {
+            float g_scalar = exp(*((device const float *)g_head));
+            exp_g = float4(g_scalar);
+        } else {
+            exp_g = float4(
+                exp(*((device const float *)(g_head + (col+0) * args.nb_g0))),
+                exp(*((device const float *)(g_head + (col+1) * args.nb_g0))),
+                exp(*((device const float *)(g_head + (col+2) * args.nb_g0))),
+                exp(*((device const float *)(g_head + (col+3) * args.nb_g0)))
+            );
+        }
+
+        float4 s_vec = float4(
+            *((device const float *)(s_head + (col+0) * args.nb_s1 + tid * args.nb_s0)),
+            *((device const float *)(s_head + (col+1) * args.nb_s1 + tid * args.nb_s0)),
+            *((device const float *)(s_head + (col+2) * args.nb_s1 + tid * args.nb_s0)),
+            *((device const float *)(s_head + (col+3) * args.nb_s1 + tid * args.nb_s0))
+        );
+
+        s_vec *= exp_g;
+
+        float4 k_vec = float4(_k[col], _k[col+1], _k[col+2], _k[col+3]);
+        sk_val += dot(s_vec, k_vec);
+
+        s_new_base[(col+0) * Sv + tid] = s_vec[0];
+        s_new_base[(col+1) * Sv + tid] = s_vec[1];
+        s_new_base[(col+2) * Sv + tid] = s_vec[2];
+        s_new_base[(col+3) * Sv + tid] = s_vec[3];
+    }
+
+    float d_val = (v_val - sk_val) * beta;
+
+    float o_val = 0.0f;
+    for (int col = 0; col < Sv; col += 4) {
+        float4 k_vec = float4(_k[col], _k[col+1], _k[col+2], _k[col+3]);
+        float4 dk = d_val * k_vec;
+
+        float4 s_vec = float4(
+            s_new_base[(col+0) * Sv + tid],
+            s_new_base[(col+1) * Sv + tid],
+            s_new_base[(col+2) * Sv + tid],
+            s_new_base[(col+3) * Sv + tid]
+        );
+        s_vec += dk;
+
+        s_new_base[(col+0) * Sv + tid] = s_vec[0];
+        s_new_base[(col+1) * Sv + tid] = s_vec[1];
+        s_new_base[(col+2) * Sv + tid] = s_vec[2];
+        s_new_base[(col+3) * Sv + tid] = s_vec[3];
+
+        float4 q_vec = float4(_q[col], _q[col+1], _q[col+2], _q[col+3]);
+        o_val += dot(s_vec, q_vec);
+    }
+
+    o_base[tid] = o_val;
+}
+
 constant short FC_solve_tri_nsg [[function_constant(FC_SOLVE_TRI + 0)]];
 constant short FC_solve_tri_n   [[function_constant(FC_SOLVE_TRI + 1)]];
 constant short FC_solve_tri_k   [[function_constant(FC_SOLVE_TRI + 2)]];

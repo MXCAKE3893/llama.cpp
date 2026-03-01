@@ -1051,4 +1051,41 @@ typedef struct {
     int64_t  np;
 } ggml_metal_kargs_opt_step_sgd;
 
+typedef struct {
+    int32_t  Sv;
+    int32_t  Hk;
+    int32_t  Hv;
+    int32_t  g_ne0;
+    uint64_t s_off;
+    // q strides
+    uint64_t nb_q0;
+    uint64_t nb_q1;
+    uint64_t nb_q2;
+    uint64_t nb_q3;
+    // k strides
+    uint64_t nb_k0;
+    uint64_t nb_k1;
+    uint64_t nb_k2;
+    uint64_t nb_k3;
+    // v strides
+    uint64_t nb_v0;
+    uint64_t nb_v1;
+    uint64_t nb_v2;
+    uint64_t nb_v3;
+    // g strides
+    uint64_t nb_g0;
+    uint64_t nb_g1;
+    uint64_t nb_g2;
+    uint64_t nb_g3;
+    // b strides
+    uint64_t nb_b1;
+    uint64_t nb_b2;
+    uint64_t nb_b3;
+    // s strides
+    uint64_t nb_s0;
+    uint64_t nb_s1;
+    uint64_t nb_s2;
+    uint64_t nb_s3;
+} ggml_metal_kargs_delta_net_step;
+
 #endif // GGML_METAL_IMPL

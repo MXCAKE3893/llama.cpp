@@ -3626,6 +3626,42 @@ struct test_ssm_scan : public test_case {
     }
 };
 
+// GGML_OP_DELTA_NET_STEP
+struct test_delta_net_step : public test_case {
+    const ggml_type type;
+    const int64_t n_head_v;
+    const int64_t n_head_k;
+    const int64_t head_v_dim;
+    const int64_t head_k_dim;
+    const int64_t n_seq_tokens;
+    const int64_t n_seqs;
+
+    std::string vars() override {
+        return VARS_TO_STR7(type, n_head_v, n_head_k, head_v_dim, head_k_dim, n_seq_tokens, n_seqs);
+    }
+
+    test_delta_net_step(ggml_type type = GGML_TYPE_F32,
+            int64_t n_head_v = 8,
+            int64_t n_head_k = 8,
+            int64_t head_v_dim = 64,
+            int64_t head_k_dim = 64,
+            int64_t n_seq_tokens = 1,
+            int64_t n_seqs = 4)
+        : type(type), n_head_v(n_head_v), n_head_k(n_head_k), head_v_dim(head_v_dim), head_k_dim(head_k_dim), n_seq_tokens(n_seq_tokens), n_seqs(n_seqs) {}
+
+    ggml_tensor * build_graph(ggml_context * ctx) override {
+        ggml_tensor * q = ggml_new_tensor_4d(ctx, type, head_k_dim, 1, n_head_k, n_seqs);
+        ggml_tensor * k = ggml_new_tensor_4d(ctx, type, head_k_dim, 1, n_head_k, n_seqs);
+        ggml_tensor * v = ggml_new_tensor_4d(ctx, type, head_v_dim, 1, n_head_v, n_seqs);
+        ggml_tensor * g = ggml_new_tensor_4d(ctx, type, 1,          1, n_head_v, n_seqs);
+        ggml_tensor * b = ggml_new_tensor_4d(ctx, type, 1,          1, n_head_v, n_seqs);
+        ggml_tensor * s = ggml_new_tensor_4d(ctx, type, head_v_dim, head_v_dim, n_head_v, n_seqs);
+
+        ggml_tensor * out = ggml_delta_net_step(ctx, q, k, v, g, b, s);
+        return out;
+    }
+};
+
 // GGML_OP_RWKV_WKV6
 struct test_rwkv_wkv6 : public test_case {
     const ggml_type type;
@@ -7654,6 +7690,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     test_cases.emplace_back(new test_ssm_scan(GGML_TYPE_F32, 16, 1, 1024, 1, 32, 4)); // Mamba-1
     test_cases.emplace_back(new test_ssm_scan(GGML_TYPE_F32, 128, 64, 16, 2, 32, 4)); // Mamba-2
     test_cases.emplace_back(new test_ssm_scan(GGML_TYPE_F32, 256, 64,  8, 2, 32, 4)); // Falcon-H1
+
+    test_cases.emplace_back(new test_delta_net_step(GGML_TYPE_F32, 8, 8, 64, 64, 1, 1));
+    test_cases.emplace_back(new test_delta_net_step(GGML_TYPE_F32, 8, 8, 64, 64, 1, 4));
+    test_cases.emplace_back(new test_delta_net_step(GGML_TYPE_F32, 32, 8, 128, 128, 1, 1)); // Grouped query
+    test_cases.emplace_back(new test_delta_net_step(GGML_TYPE_F32, 32, 8, 128, 128, 1, 4));
 
     test_cases.emplace_back(new test_rwkv_wkv6(GGML_TYPE_F32, 32, 64, 1, 1));
     test_cases.emplace_back(new test_rwkv_wkv6(GGML_TYPE_F32, 32, 64, 32, 1));

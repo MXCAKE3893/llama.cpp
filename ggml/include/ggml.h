@@ -548,6 +548,7 @@ extern "C" {
         GGML_OP_FLASH_ATTN_BACK,
         GGML_OP_SSM_CONV,
         GGML_OP_SSM_SCAN,
+        GGML_OP_DELTA_NET_STEP,
         GGML_OP_WIN_PART,
         GGML_OP_WIN_UNPART,
         GGML_OP_GET_REL_POS,
@@ -2363,6 +2364,21 @@ extern "C" {
             struct ggml_tensor  * B,
             struct ggml_tensor  * C,
             struct ggml_tensor  * ids);
+
+    // q: [head_k_dim, 1, num_k_heads, n_seqs]
+    // k: [head_k_dim, 1, num_k_heads, n_seqs]
+    // v: [head_v_dim, 1, num_v_heads, n_seqs]
+    // g: [1,          1, num_v_heads, n_seqs]
+    // b: [1,          1, num_v_heads, n_seqs]
+    // s: [head_v_dim, head_v_dim, num_v_heads, n_seqs]
+    GGML_API struct ggml_tensor * ggml_delta_net_step(
+            struct ggml_context * ctx,
+            struct ggml_tensor  * q,
+            struct ggml_tensor  * k,
+            struct ggml_tensor  * v,
+            struct ggml_tensor  * g,
+            struct ggml_tensor  * b,
+            struct ggml_tensor  * s);
 
     // partition into non-overlapping windows with padding if needed
     // example:
